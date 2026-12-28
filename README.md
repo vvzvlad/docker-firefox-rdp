@@ -5,9 +5,10 @@ that you attach to over RDP. Firefox runs in kiosk mode (fullscreen, no browser 
 tabs), so a thin client or a wall-mounted display only needs an RDP client and no browser,
 no session, and no keyboard.
 
-Based on Ubuntu 24.04 with Firefox from the official Mozilla APT repository (currently 153.x
-— the distro `firefox` package is only a snap wrapper and is deliberately outranked by an
-APT pin).
+Based on Ubuntu 24.04 with Firefox from the official Mozilla APT repository (the
+distro `firefox` package is only a snap wrapper and is deliberately outranked by an APT pin).
+xrdp is built from the upstream release, because the 0.9.24 that Ubuntu packages lacks upstream's
+security fixes; its version and SHA-256 are at the top of the `Dockerfile`.
 
 ## How it works
 
@@ -24,7 +25,7 @@ Everything is supervised by `supervisord` (PID 1) and logs to the container's st
 | `firefox` | `user` | kiosk mode on `$URL`, restarted automatically if it dies |
 | `x11vnc` | `user` | exports the Xvfb screen over VNC |
 | `xrdp-sesman` | `root` | xrdp session manager |
-| `xrdp` | `root` | the RDP listener on 3389 |
+| `xrdp` | `root` | the RDP listener on 3389; each connection is served by a child running as `xrdp` |
 | `fatal-exit` | `root` | event listener; exits the container when any program gives up, so Docker's restart policy recovers it ([details](#how-a-dead-program-actually-recovers)) |
 
 `awesome`, `firefox` and `x11vnc` are started through `/usr/local/bin/wait-for-x`, which

@@ -69,11 +69,13 @@ else
 fi
 
 # Same for xrdp, and /run survives `docker restart` too. With -nodaemon neither xrdp nor
-# xrdp-sesman writes a pid file, but if one appears (e.g. a manual `xrdp` while debugging)
-# both refuse to start for good: they only check that the file exists, not that the pid is
-# alive. Nothing else owns these paths. Non-fatal for the same reason as the X paths above.
-if ! rm -f /run/xrdp/xrdp.pid /run/xrdp/xrdp-sesman.pid; then
-    log "WARNING: could not clear the xrdp pid files under /run/xrdp (read-only /run?)." \
+# xrdp-sesman writes a pid file, but one is left behind if either was started by hand as a
+# daemon while debugging. xrdp-sesman then refuses to start for good, because it only checks
+# that the file exists; xrdp refuses while the recorded pid is alive, and pids are readily
+# reused in a container. Nothing else owns these paths. Non-fatal for the same reason as the
+# X paths above.
+if ! rm -f /run/xrdp.pid /run/xrdp-sesman.pid; then
+    log "WARNING: could not clear /run/xrdp.pid and /run/xrdp-sesman.pid (read-only /run?)." \
         "Startup continues; if one of them is stale, xrdp or xrdp-sesman refuses to start" \
         "('already running') and port 3389 stays dead until the container is recreated."
 fi

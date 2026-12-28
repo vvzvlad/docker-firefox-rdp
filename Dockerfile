@@ -1,3 +1,38 @@
+# xrdp is built from the upstream release: Ubuntu 24.04 packages 0.9.24, which lacks upstream's
+# fixes for memory corruption reachable before login. To move to another release, change the
+# version and the SHA-256, which GitHub shows next to the release asset.
+FROM ubuntu:24.04 AS xrdp-build
+
+ARG DEBIAN_FRONTEND=noninteractive
+
+RUN set -eux; \
+    version=0.10.8; \
+    sha256=eb304e3f1e29022a76a63dada425071d4754cbd86d4354bb8a498619205ba09f; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+        build-essential \
+        ca-certificates \
+        libpam0g-dev \
+        libssl-dev \
+        libx11-dev \
+        libxfixes-dev \
+        libxrandr-dev \
+        nasm \
+        openssl \
+        pkg-config \
+        wget; \
+    wget -qO /tmp/xrdp.tar.gz \
+        "https://github.com/neutrinolabs/xrdp/releases/download/v${version}/xrdp-${version}.tar.gz"; \
+    echo "${sha256}  /tmp/xrdp.tar.gz" | sha256sum -c -; \
+    mkdir /tmp/xrdp; \
+    tar -xzf /tmp/xrdp.tar.gz -C /tmp/xrdp --strip-components=1; \
+    cd /tmp/xrdp; \
+    ./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var --disable-static; \
+    make -j"$(nproc)"; \
+    make install-strip DESTDIR=/out; \
+    # The install step makes a one-year certificate; the final stage generates its own.
+    rm /out/etc/xrdp/cert.pem /out/etc/xrdp/key.pem
+
 FROM ubuntu:24.04
 
 LABEL org.opencontainers.image.title="docker-firefox-rdp" \
@@ -60,13 +95,18 @@ RUN set -eux; \
         fonts-dejavu-core \
         fonts-liberation \
         fonts-noto-color-emoji \
+        libpam0g \
+        libssl3t64 \
+        libx11-6 \
+        libxfixes3 \
+        libxrandr2 \
         locales \
+        openssl \
         supervisor \
         tzdata \
         x11-utils \
         x11vnc \
         xdotool \
-        xrdp \
         xvfb; \
     \
     # LANG=en_US.UTF-8 is only usable once the locale has actually been generated.
@@ -86,8 +126,12 @@ RUN set -eux; \
     useradd -m -u 1000 -g 1000 -s /bin/bash user; \
     # Needed by the xrdp/sesman login path. This is a well-known default and should be
     # overridden (or the port kept off untrusted networks) in any real deployment.
-    { echo "user"; echo "user"; } | passwd user
+    { echo "user"; echo "user"; } | passwd user; \
+    # The xrdp child that serves a connection runs as this account (runtime_user in xrdp.ini).
+    useradd --system --user-group --no-create-home --home-dir /run/xrdp \
+        --shell /usr/sbin/nologin xrdp
 
+COPY --from=xrdp-build /out/ /
 COPY conf/ /
 
 RUN set -eux; \
@@ -98,24 +142,15 @@ RUN set -eux; \
         /usr/local/bin/supervisor-fatal-exit \
         /usr/local/bin/wait-for-x \
         /etc/xrdp/startwm.sh; \
-    # security_layer=negotiate needs a certificate. The package normally symlinks the
-    # snakeoil pair (ssl-cert is a hard dependency of xrdp), so this branch is not expected
-    # to fire; only generate - and set permissions - when it did not, so the packaged files
-    # keep their own ownership.
-    #
-    # root:xrdp 0440 on the key follows xrdp's own packaging convention rather than
-    # root:root 0600: under an unprivileged xrdp an unreadable key makes TLS silently
-    # degrade to plain RDP.
-    if [ ! -s /etc/xrdp/cert.pem ] || [ ! -s /etc/xrdp/key.pem ]; then \
-        rm -f /etc/xrdp/cert.pem /etc/xrdp/key.pem; \
-        openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
-            -subj "/CN=docker-firefox-rdp" \
-            -keyout /etc/xrdp/key.pem -out /etc/xrdp/cert.pem; \
-        chown root:xrdp /etc/xrdp/key.pem /etc/xrdp/cert.pem \
-            || chown root:root /etc/xrdp/key.pem /etc/xrdp/cert.pem; \
-        chmod 0440 /etc/xrdp/key.pem; \
-        chmod 0444 /etc/xrdp/cert.pem; \
-    fi; \
+    # security_layer=negotiate needs a certificate, plain RDP security needs rsakeys.ini. xrdp
+    # reads all three as the xrdp user; with an unreadable key TLS silently degrades to plain RDP.
+    openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+        -subj "/CN=docker-firefox-rdp" \
+        -keyout /etc/xrdp/key.pem -out /etc/xrdp/cert.pem; \
+    chown root:xrdp /etc/xrdp/key.pem /etc/xrdp/cert.pem /etc/xrdp/rsakeys.ini /etc/xrdp/xrdp.ini; \
+    chmod 0440 /etc/xrdp/key.pem /etc/xrdp/rsakeys.ini; \
+    chmod 0444 /etc/xrdp/cert.pem; \
+    chmod 0640 /etc/xrdp/xrdp.ini; \
     test -s /etc/xrdp/cert.pem && test -s /etc/xrdp/key.pem
 
 # 5900 is only reachable from outside the container when VNC_PASSWORD (or VNC_PASSWORD_FILE)
